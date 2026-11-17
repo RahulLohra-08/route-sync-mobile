@@ -1,5 +1,5 @@
 // src/features/profile/EditProfileModal.tsx
-// Edits name + email via PUT /api/v1/users/me. Phone is shown read-only.
+// Edits name + phone via PUT /api/v1/users/me. Email (the sign-in ID) is read-only.
 import { useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,14 +21,14 @@ interface Props {
 export function EditProfileModal({ visible, user, onClose, onSaved }: Props) {
   const insets = useSafeAreaInsets();
   const [fullName, setFullName] = useState(user.fullName ?? "");
-  const [email, setEmail] = useState(user.email ?? "");
+  const [phoneNumber, setPhoneNumber] = useState(user.phoneNumber ?? "");
   const [errors, setErrors] = useState<ProfileErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
     if (saving) return; // no duplicate submits
-    const { errors: found, payload } = validateProfile({ fullName, email }, { fullName: user.fullName ?? "", email: user.email });
+    const { errors: found, payload } = validateProfile({ fullName, phoneNumber }, { fullName: user.fullName ?? "", phoneNumber: user.phoneNumber });
     setErrors(found);
     setServerError(null);
     if (Object.keys(found).length) return;
@@ -53,11 +53,11 @@ export function EditProfileModal({ visible, user, onClose, onSaved }: Props) {
             <AppText variant="h2">Edit profile</AppText>
 
             <Field label="Full name" value={fullName} onChangeText={setFullName} error={errors.fullName} autoCapitalize="words" textContentType="name" />
-            <Field label="Email" value={email} onChangeText={setEmail} error={errors.email} keyboardType="email-address" autoCapitalize="none" textContentType="emailAddress" />
+            <Field label="Phone number" value={phoneNumber} onChangeText={setPhoneNumber} error={errors.phoneNumber} keyboardType="phone-pad" textContentType="telephoneNumber" maxLength={16} />
             <View>
-              <AppText variant="caption" style={styles.label}>Phone number</AppText>
-              <View style={[styles.input, styles.readonly]}><AppText variant="body" style={{ color: "#64748B" }}>{user.phoneNumber ?? "Not set"}</AppText></View>
-              <AppText variant="caption" style={styles.hint}>Your phone number is your login ID and can't be changed here.</AppText>
+              <AppText variant="caption" style={styles.label}>Sign-in email</AppText>
+              <View style={[styles.input, styles.readonly]}><AppText variant="body" style={{ color: "#64748B" }}>{user.email ?? "Not set"}</AppText></View>
+              <AppText variant="caption" style={styles.hint}>Your email is how you sign in, so it can't be changed here.</AppText>
             </View>
 
             {serverError && <AppText variant="caption" style={styles.error} accessibilityRole="alert">{serverError}</AppText>}

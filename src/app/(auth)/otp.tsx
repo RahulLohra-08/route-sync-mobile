@@ -1,4 +1,5 @@
 import { router, useLocalSearchParams } from "expo-router";
+import { homeRouteFor } from "@/features/auth/role-routing";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text } from "react-native";
 import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
@@ -132,10 +133,7 @@ export default function OtpScreen() {
          * ADMIN has a separate dashboard.
          */
         if (user.role === "ADMIN") {
-          Alert.alert(
-            "Admin Account",
-            "Please use the RouteSync Admin Dashboard.",
-          );
+          router.replace(homeRouteFor("ADMIN") as never);
           return;
         }
 

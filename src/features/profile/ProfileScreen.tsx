@@ -2,7 +2,7 @@
 //
 // One profile UI for both roles. Data = authenticated user in Redux (GET
 // /api/v1/users/me) + for drivers the real driver record (GET /drivers/user/{id}).
-// Editable: name + email (PUT /users/me). Missing fields are hidden, never faked.
+// Editable: name + phone (PUT /users/me); email is the sign-in ID (read-only). Missing fields are hidden, never faked.
 // Not shown because the backend has no support: avatar upload, student/pass/fee,
 // emergency contact, driver rating/experience, notification & language settings.
 import { Ionicons } from "@expo/vector-icons";
@@ -29,13 +29,15 @@ type IconName = ComponentProps<typeof Ionicons>["name"];
 export interface ProfileRow { icon: IconName; label: string; value: string; tone?: "warn" | "bad" }
 
 interface Props {
-  role: "PASSENGER" | "DRIVER";
+  role: "PASSENGER" | "DRIVER" | "ADMIN";
   /** Role-specific rows from the caller (e.g. the driver's current bus/route). */
   extraRows?: ProfileRow[];
   extraTitle?: string;
   /** Driver only: number of COMPLETED trips from the driver's real trip list. */
   completedTrips?: number;
 }
+
+const ROLE_LABEL = { PASSENGER: "Passenger", DRIVER: "Driver", ADMIN: "Admin" } as const;
 
 const initials = (name?: string | null) =>
   (name ?? "").trim().split(/\s+/).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("") || "?";
@@ -82,7 +84,7 @@ export function ProfileScreen({ role, extraRows, extraTitle, completedTrips }: P
 
   const account: ProfileRow[] = useMemo(() => !user ? [] : [
     ...(user.phoneNumber ? [{ icon: "call-outline" as IconName, label: "Phone", value: user.phoneNumber }] : []),
-    ...(user.email ? [{ icon: "mail-outline" as IconName, label: "Email", value: user.email }] : []),
+    ...(user.email ? [{ icon: "mail-outline" as IconName, label: "Sign-in", value: user.email }] : []),
     { icon: "shield-checkmark-outline" as IconName, label: "Account", value: user.active ? "Active" : "Inactive" },
   ], [user]);
 
@@ -152,7 +154,7 @@ function Header({ user, role, photoFailed, onPhotoError, onEdit }: { user: AuthU
         </View>
       )}
       <AppText variant="h2" style={{ textAlign: "center" }}>{user.fullName || "RouteSync user"}</AppText>
-      <View style={styles.role}><AppText variant="caption" style={styles.roleText}>{role === "DRIVER" ? "Driver" : "Passenger"}</AppText></View>
+      <View style={styles.role}><AppText variant="caption" style={styles.roleText}>{ROLE_LABEL[role]}</AppText></View>
       <Pressable onPress={onEdit} accessibilityRole="button" accessibilityLabel="Edit profile" style={styles.edit}>
         <Ionicons name="create-outline" size={16} color={colors.primary[700]} />
         <AppText variant="caption" style={{ color: colors.primary[700], fontWeight: "700" }}>Edit profile</AppText>

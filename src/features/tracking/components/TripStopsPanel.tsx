@@ -16,6 +16,9 @@ import { StyleSheet, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
 import { parseServerTime } from "../tracking.logic";
 import { getTripEta } from "../tracking.service";
+import { useNow } from "@/hooks/useNow";
+import { etaDelta, etaQuality } from "@/features/trips/trip.metrics";
+import { formatAgo } from "../tracking.logic";
 import type { TripEta } from "../tracking.types";
 
 /** ETA moves with the bus; refresh gently, only while a stop is selected. */
@@ -29,6 +32,8 @@ interface Props {
   onSelect: (stop: StopResponse) => void;
   /** Trip is IN_PROGRESS: ETA endpoint is only meaningful then. */
   running: boolean;
+  /** Passenger-only: /eta is not available to other roles. */
+  etaEnabled?: boolean;
   onSelectedLayout?: (y: number) => void;
   busPosition?: { latitude: number; longitude: number } | null;
   myStopId?: string | null;
@@ -49,12 +54,18 @@ export function TripStopsPanel({
   selectedStopId,
   onSelect,
   running,
+  etaEnabled = true,
   onSelectedLayout,
   busPosition,
   myStopId,
   onToggleMyStop,
 }: Props) {
+  const etaActive = running && etaEnabled;
   const [eta, setEta] = useState<TripEta | null>(null);
+  const [fetchedAt, setFetchedAt] = useState<number | null>(null);
+  const [delta, setDelta] = useState<number | null>(null);
+  const lastMinutes = useRef<number | null>(null);
+  const now = useNow(5000);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const request = useRef(0);
@@ -67,6 +78,9 @@ export function TripStopsPanel({
       try {
         const data = await getTripEta(tripId, selectedStopId);
         if (mine !== request.current) return;
+        setDelta(etaDelta(lastMinutes.current, data.etaMinutes));
+        lastMinutes.current = data.etaMinutes;
+        setFetchedAt(Date.now());
         setEta(data);
         setError(null);
       } catch (e) {
@@ -80,12 +94,14 @@ export function TripStopsPanel({
   );
 
   useEffect(() => {
-    if (!running || !selectedStopId) return;
+    if (!etaActive || !selectedStopId) return;
     setEta(null);
+    setDelta(null);
+    lastMinutes.current = null;
     void loadEta(false);
     const id = setInterval(() => void loadEta(true), ETA_REFRESH_MS);
     return () => clearInterval(id);
-  }, [running, selectedStopId, loadEta]);
+  }, [etaActive, selectedStopId, loadEta]);
 
   if (stops === null) return <Skeleton height={120} radius={radius.lg} />;
   if (stopsFailed || stops.length === 0) {
@@ -101,7 +117,9 @@ export function TripStopsPanel({
   const arrivalMs = parseServerTime(eta?.estimatedArrivalAt);
 
   let detail: React.ReactNode = null;
-  if (!running) {
+  if (!etaEnabled) {
+    detail = null;
+  } else if (!running) {
     detail = (
       <AppText variant="caption" style={styles.muted}>
         Live arrival appears once the trip starts.
@@ -116,26 +134,29 @@ export function TripStopsPanel({
       </AppText>
     );
   } else if (eta && minutes !== null) {
+    const q = etaQuality(eta);
+    const qTone = q.level === "good" ? { fg: colors.primary[700], bg: colors.primary[50] } : q.level === "approximate" ? { fg: "#B45309", bg: "#FEF3C7" } : { fg: "#DC2626", bg: "#FEF2F2" };
     detail = (
-      <View accessible accessibilityLabel={`About ${minutes} minutes`}>
+      <View accessible accessibilityLabel={`About ${minutes} minutes. Estimate quality ${q.label}. ${q.detail}`} style={styles.etaBox}>
         <View style={styles.etaRow}>
           {/* key => the number cross-fades (150 ms) whenever the estimate changes */}
           <Animated.View key={minutes} entering={FadeIn.duration(150)}>
-            <AppText variant="h2" style={styles.big}>
-              ~{minutes} min
-            </AppText>
+            <AppText variant="h2" style={styles.big}>~{minutes} min</AppText>
           </Animated.View>
-          {arrivalMs !== null && (
-            <AppText variant="caption" style={styles.muted}>
-              around {formatTime(new Date(arrivalMs))}
-            </AppText>
-          )}
+          {arrivalMs !== null && <AppText variant="caption" style={styles.muted}>around {formatTime(new Date(arrivalMs))}</AppText>}
         </View>
+        {delta !== null && delta !== 0 && (
+          <AppText variant="caption" style={{ color: delta > 0 ? "#B45309" : colors.primary[700], fontWeight: "700" }}>
+            {delta > 0 ? `${delta} min later` : `${-delta} min sooner`} than the previous estimate
+          </AppText>
+        )}
+        <View style={[styles.qPill, { backgroundColor: qTone.bg }]}>
+          <AppText variant="caption" style={{ color: qTone.fg, fontWeight: "700" }}>Estimate quality: {q.label}</AppText>
+        </View>
+        <AppText variant="caption" style={styles.muted}>{q.detail}</AppText>
         <AppText variant="caption" style={styles.muted}>
-          {eta.distanceKm != null
-            ? `${eta.distanceKm.toFixed(1)} km away · `
-            : ""}
-          {methodLabel(eta.calculationMethod)}
+          {eta.distanceKm != null ? `${eta.distanceKm.toFixed(1)} km to ${eta.stopName ?? "this stop"} · ` : ""}
+          calculated by the server {fetchedAt ? formatAgo(fetchedAt, now.getTime()) : ""}
         </AppText>
       </View>
     );
@@ -171,6 +192,8 @@ export function TripStopsPanel({
 
 const styles = StyleSheet.create({
   wrap: { gap: spacing.xs },
+  etaBox: { gap: 6 },
+  qPill: { alignSelf: "flex-start", paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
   etaRow: { flexDirection: "row", alignItems: "baseline", gap: spacing.sm },
   big: { color: colors.primary[700] },
   muted: { color: "#64748B" },

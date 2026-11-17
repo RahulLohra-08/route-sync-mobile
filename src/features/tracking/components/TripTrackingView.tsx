@@ -6,8 +6,14 @@
 import AppText from "@/components/common/AppText";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { Skeleton } from "@/components/feedback/Skeleton";
+import { OccupancyIndicator } from "@/components/tracking/OccupancyIndicator";
+import { TrackingBottomSheet } from "@/components/tracking/TrackingBottomSheet";
+import { usePassengerLocation } from "@/features/location/usePassengerLocation";
+import { delayLabel, startDelayMinutes } from "@/features/trips/trip.metrics";
 import { ConnectionBanner } from "@/components/tracking/ConnectionBanner";
 import { TrackingStatusPill } from "@/components/tracking/TrackingStatusPill";
+import { adminApi } from "@/features/admin/admin.api";
+import { tripToSnapshot } from "@/features/admin/admin.logic";
 import { passengerApi } from "@/features/passenger/passenger.api";
 import type {
   StopResponse,
@@ -18,7 +24,7 @@ import { useRouteStops } from "@/features/routes/useRouteStops";
 import { colors, radius, spacing } from "@/theme";
 import { formatTime } from "@/utils/date";
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Pressable,
   ScrollView,
@@ -31,22 +37,35 @@ import { HEALTH_META } from "../health-meta";
 import { useTripTracking } from "../hooks/useTripTracking";
 import { formatAgo, parseServerTime } from "../tracking.logic";
 import { LiveBusMap } from "./LiveBusMap";
+import { TrackingDiagnostics } from "./TrackingDiagnostics";
 import { TripStopsPanel } from "./TripStopsPanel";
+
+/** Admin has its own snapshot source: the passenger /tracking endpoint is PASSENGER-only. */
+const adminSnapshot = async (id: string) => tripToSnapshot(await adminApi.getTrip(id));
 
 interface Props {
   tripId: string;
+  /** "admin" = monitor mode: admin endpoints, no ETA, no "my stop". */
+  mode?: "passenger" | "admin";
+  /** Extra controls rendered in the sheet (e.g. admin Complete / Cancel). */
+  footer?: ReactNode;
   onBack?: () => void;
 }
 
-export function TripTrackingView({ tripId, onBack }: Props) {
+export function TripTrackingView({ tripId, onBack, mode = "passenger", footer }: Props) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const tracking = useTripTracking(tripId);
+  const tracking = useTripTracking(
+    tripId,
+    true,
+    mode === "admin" ? { fetchSnapshot: adminSnapshot } : undefined,
+  );
   const { fix, snapshot, health, connection, error, loading } = tracking;
 
   const [trip, setTrip] = useState<TripResponse | null>(null);
   const [following, setFollowing] = useState(true);
   const [sheetHeight, setSheetHeight] = useState(0);
+  const loc = usePassengerLocation();
   const [now, setNow] = useState(() => Date.now());
   const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
@@ -55,8 +74,9 @@ export function TripTrackingView({ tripId, onBack }: Props) {
   // Trip details (route name, driver, schedule) - one-off, not live data.
   useEffect(() => {
     let cancelled = false;
-    passengerApi
-      .getTripById(tripId)
+    (mode === "admin"
+        ? adminApi.getTrip(tripId)
+        : passengerApi.getTripById(tripId))
       .then((t) => !cancelled && setTrip(t))
       .catch(() => undefined); // the snapshot already carries the essentials
     return () => {
@@ -105,6 +125,8 @@ export function TripTrackingView({ tripId, onBack }: Props) {
         onFollowingChange={setFollowing}
         stops={stops}
         selectedStopId={selectedStopId}
+        onStopPress={selectStop}
+        myLocation={mode === "passenger" ? loc.position : null}
         bottomInset={sheetHeight}
       />
 
@@ -136,22 +158,12 @@ export function TripTrackingView({ tripId, onBack }: Props) {
         />
       </View>
 
-      <View
-        style={[
-          styles.sheet,
-          {
-            maxHeight: height * 0.62,
-            paddingBottom: insets.bottom + spacing.md,
-          },
-        ]}
-        onLayout={(e) => setSheetHeight(e.nativeEvent.layout.height)}
+      <TrackingBottomSheet
+        bottomPadding={insets.bottom + spacing.md}
+        onHeightChange={setSheetHeight}
+        scrollRef={scrollRef}
+        contentContainerStyle={styles.sheetContent}
       >
-        <View style={styles.grabber} />
-        <ScrollView
-          ref={scrollRef}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.sheetContent}
-        >
           {loading && !snapshot && !trip ? (
             <>
               <Skeleton height={26} width="55%" />
@@ -218,6 +230,40 @@ export function TripTrackingView({ tripId, onBack }: Props) {
                 </View>
               )}
 
+              {trip && (
+
+                <View style={{ gap: 8 }}>
+
+                  <AppText
+
+                    variant="caption"
+
+                    style={{ color: delayLabel(startDelayMinutes(trip)).tone === "bad" ? "#DC2626" : delayLabel(startDelayMinutes(trip)).tone === "warn" ? "#B45309" : "#475569", fontWeight: "700" }}
+
+                  >
+
+                    {delayLabel(startDelayMinutes(trip)).text}
+
+                  </AppText>
+
+                  <OccupancyIndicator occupied={trip.currentOccupancy} total={trip.totalSeats} />
+
+                </View>
+
+              )}
+
+              {mode === "passenger" && loc.permission !== "granted" && loc.permission !== "unknown" && (
+
+                <Pressable onPress={() => void loc.request()} accessibilityRole="button" accessibilityLabel="Show my location on the map" style={styles.refresh}>
+
+                  <Ionicons name="locate" size={16} color={colors.primary[700]} />
+
+                  <AppText variant="caption" style={styles.refreshText}>Show my location on the map</AppText>
+
+                </Pressable>
+
+              )}
+
               <View
                 onLayout={(e) => (stopsOffset.current = e.nativeEvent.layout.y)}
               >
@@ -229,8 +275,11 @@ export function TripTrackingView({ tripId, onBack }: Props) {
                   onSelect={selectStop}
                   running={running}
                   busPosition={fix}
-                  myStopId={myStop.myStopId}
-                  onToggleMyStop={(stop) => void myStop.toggle(stop.id)}
+                  etaEnabled={mode !== "admin"}
+                  myStopId={mode === "admin" ? null : myStop.myStopId}
+                  onToggleMyStop={
+                    mode === "admin" ? undefined : (stop) => void myStop.toggle(stop.id)
+                  }
                   // Smoothly bring the chosen stop into view inside the sheet.
                   onSelectedLayout={(y) =>
                     scrollRef.current?.scrollTo({
@@ -251,6 +300,9 @@ export function TripTrackingView({ tripId, onBack }: Props) {
                   </AppText>
                 )}
 
+              <TrackingDiagnostics tracking={tracking} now={now} />
+              {footer}
+
               <Pressable
                 onPress={() => void tracking.refresh()}
                 accessibilityRole="button"
@@ -268,8 +320,7 @@ export function TripTrackingView({ tripId, onBack }: Props) {
               </Pressable>
             </>
           )}
-        </ScrollView>
-      </View>
+      </TrackingBottomSheet>
     </View>
   );
 }

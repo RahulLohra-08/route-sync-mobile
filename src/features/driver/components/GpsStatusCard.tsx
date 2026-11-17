@@ -62,9 +62,26 @@ export function GpsStatusCard({ gps, tripRunning, now }: { gps: DriverLocationSh
         </View>
       )}
 
-      {tripRunning && !gps.isForeground && (
+      {tripRunning && gps.background === "on" && (
+        <AppText variant="caption" style={{ color: colors.primary[700] }}>
+          Background sharing is on. Location keeps going when you leave the app (a notification stays visible).
+        </AppText>
+      )}
+      {tripRunning && gps.background !== "on" && !gps.isForeground && (
         <AppText variant="caption" style={{ color: "#B45309" }}>
-          RouteSync is in the background. Location sharing pauses until you reopen the app.
+          RouteSync is in the background and background sharing is off, so location sharing is paused until you reopen the app.
+        </AppText>
+      )}
+      {tripRunning && gps.background === "off" && gps.permission === "granted" && gps.backgroundPermission === "denied" && (
+        <AnimatedButton title="Allow background location" variant="secondary" onPress={() => void gps.requestBackgroundPermission()}
+          accessibilityHint="Lets passengers keep seeing your bus when the screen is off or another app is open" />
+      )}
+      {tripRunning && gps.background === "off" && gps.backgroundPermission === "blocked" && (
+        <AnimatedButton title="Open Settings → Location → Allow all the time" variant="secondary" onPress={() => void Linking.openSettings()} />
+      )}
+      {tripRunning && gps.background === "unavailable" && (
+        <AppText variant="caption" style={{ color: "#64748B" }}>
+          Background sharing needs the installed RouteSync app (not Expo Go). Keep the app open while driving.
         </AppText>
       )}
       {tripRunning && (gps.permission === "denied" || gps.permission === "services-off") && (

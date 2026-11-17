@@ -1,3 +1,5 @@
+// Registers the background GPS task at app start (also in headless launches).
+import "@/services/location/background-location";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useEffect, useState } from "react";

@@ -24,8 +24,8 @@ export default function Track() {
             message="Pick a trip to see exactly where its bus is, live on the map."
           />
           <AnimatedButton
-            title="Browse trips"
-            onPress={() => router.push("/(passenger)/(tabs)/trips")}
+            title="Find a bus"
+            onPress={() => router.push("/(passenger)/(tabs)/explore")}
           />
         </View>
       </Screen>

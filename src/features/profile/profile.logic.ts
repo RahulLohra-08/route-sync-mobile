@@ -1,44 +1,50 @@
 // src/features/profile/profile.logic.ts
 // Pure rules (unit-tested). Mirror backend UpdateUserRequest validation:
-//   fullName 2-100 chars | email valid, <= 150 | phoneNumber ^[+]?[0-9]{10,15}$
-// Phone is intentionally NOT editable in the app: it is the OTP login identity
-// and the backend would change it without re-verifying the new number.
+//   fullName 2-100 chars | phoneNumber ^[+]?[0-9]{10,15}$
+//
+// The EMAIL is intentionally not editable: the app signs in with an email OTP
+// (POST /api/v1/auth/otp/email/*) and the backend looks users up by email, so
+// PUT /users/me with a new email would silently change the login identity
+// without verifying the new address.
 
 export interface UpdateProfilePayload {
   fullName?: string;
-  email?: string;
+  phoneNumber?: string;
 }
 
 export interface ProfileErrors {
   fullName?: string;
-  email?: string;
+  phoneNumber?: string;
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE = /^[+]?[0-9]{10,15}$/;
+
+/** "98765 43210" / "98765-43210" -> "9876543210" (keeps a leading +). */
+export const normalizePhone = (raw: string) => raw.replace(/[\s-]/g, "");
 
 export function validateProfile(
-  form: { fullName: string; email: string },
-  current: { fullName: string; email: string | null },
+  form: { fullName: string; phoneNumber: string },
+  current: { fullName: string; phoneNumber: string | null },
 ): { errors: ProfileErrors; payload: UpdateProfilePayload | null } {
   const errors: ProfileErrors = {};
   const fullName = form.fullName.trim();
-  const email = form.email.trim();
+  const phone = normalizePhone(form.phoneNumber.trim());
 
   if (fullName.length < 2 || fullName.length > 100) {
     errors.fullName = "Name must be 2 to 100 characters.";
   }
-  if (email.length === 0) {
-    // The API has no way to clear an email (null = "leave unchanged").
-    if (current.email) errors.email = "Email can't be removed once added.";
-  } else if (email.length > 150 || !EMAIL.test(email)) {
-    errors.email = "Enter a valid email address.";
+  if (phone.length === 0) {
+    // The API treats a missing field as "unchanged"; it can't clear a number.
+    if (current.phoneNumber) errors.phoneNumber = "Phone number can't be removed once added.";
+  } else if (!PHONE.test(phone)) {
+    errors.phoneNumber = "Enter 10 to 15 digits (optional leading +).";
   }
-  if (errors.fullName || errors.email) return { errors, payload: null };
+  if (errors.fullName || errors.phoneNumber) return { errors, payload: null };
 
-  // Send only what changed (backend treats missing fields as "unchanged").
+  // Send only what changed.
   const payload: UpdateProfilePayload = {};
   if (fullName !== current.fullName) payload.fullName = fullName;
-  if (email && email !== (current.email ?? "")) payload.email = email;
+  if (phone && phone !== (current.phoneNumber ?? "")) payload.phoneNumber = phone;
   return { errors, payload: Object.keys(payload).length ? payload : null };
 }
 

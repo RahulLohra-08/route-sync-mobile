@@ -11,6 +11,7 @@
 // reconnecting with a dead JWT.
 import axios, { isAxiosError } from "axios";
 import { ENV } from "@/config/env";
+import { EXPIRY_SKEW_MS } from "./refresh-policy";
 import {
   clearTokens,
   getAccessToken,
@@ -18,8 +19,6 @@ import {
   saveTokens,
 } from "./token.service";
 
-/** Refresh slightly BEFORE expiry so a request never races the deadline. */
-const EXPIRY_SKEW_MS = 60_000;
 
 // Bare client: NO interceptors, otherwise a failing refresh would recurse.
 const bareClient = axios.create({

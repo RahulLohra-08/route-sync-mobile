@@ -21,6 +21,14 @@ import {
   checkForegroundLocationPermission,
   requestForegroundLocationPermission,
 } from "@/services/permissions/location-permission";
+import {
+  getBackgroundPermission,
+  isBackgroundTrackingSupported,
+  requestBackgroundPermission,
+  startBackgroundSharing,
+  stopBackgroundSharing,
+  type BackgroundPermission,
+} from "@/services/location/background-location";
 import { stompClient } from "@/services/websocket/stomp-client";
 import * as Location from "expo-location";
 import {
@@ -31,7 +39,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { AppState } from "react-native";
-import { buildGpsPayload } from "../tracking.logic";
+import { buildGpsPayload, type GpsPayload } from "../tracking.logic";
 import { trackingDestinations } from "../tracking.service";
 import type { ConnectionState } from "../tracking.types";
 
@@ -55,7 +63,14 @@ interface Options {
   enabled: boolean;
 }
 
+/** on = OS-level background sharing running; off = foreground only; unavailable = Expo Go / no native support. */
+export type DriverBackgroundState = "on" | "off" | "unavailable";
+
 export interface DriverLocationSharing {
+  background: DriverBackgroundState;
+  backgroundPermission: BackgroundPermission | "unknown";
+  /** Android 11+: opens system settings ("Allow all the time"). Resolves when back. */
+  requestBackgroundPermission: () => Promise<BackgroundPermission>;
   phase: DriverGpsPhase;
   permission: DriverGpsPermission;
   connection: ConnectionState;
@@ -83,6 +98,8 @@ const WATCH_OPTIONS: Location.LocationOptions = {
 const KEEP_ALIVE_MS = 12_000;
 /** WS frames with no ack after this long are flagged "unconfirmed". */
 const ACK_TIMEOUT_MS = 12_000;
+/** After the live socket misbehaves, send over REST for this long before trying the socket again. */
+const REST_FALLBACK_MS = 120_000;
 
 const toPermission = async (
   request: boolean,
@@ -116,11 +133,20 @@ export function useDriverLocationBroadcaster({
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [permissionTick, setPermissionTick] = useState(0);
+  const [background, setBackground] = useState<DriverBackgroundState>("off");
+  const [backgroundPermission, setBackgroundPermission] = useState<BackgroundPermission | "unknown">("unknown");
 
   // Refs hold values read from long-lived callbacks (avoids stale closures).
   const pendingAckSince = useRef<number | null>(null);
   const restInFlight = useRef(false);
   const lastFixAt = useRef(0);
+
+  const askBackground = useCallback(async () => {
+    const result = await requestBackgroundPermission();
+    setBackgroundPermission(result);
+    setPermissionTick((n) => n + 1); // restart the effect so the service can start
+    return result;
+  }, []);
 
   const requestPermission = useCallback(async () => {
     const result = await toPermission(true);
@@ -159,9 +185,39 @@ export function useDriverLocationBroadcaster({
     const offAck = stompClient.onAck(() => {
       if (!cancelled) confirm();
     });
+    // Transport choice. The live socket is preferred; if the SERVER fails on it
+    // (code INTERNAL_ERROR = unexpected exception, e.g. the STOMP handler has no
+    // security context) or never acknowledges, we use the REST endpoint - same
+    // service and validation, and a real HTTP error if it fails too - for a while.
+    let restUntil = 0;
+    let lastPayload: GpsPayload | null = null;
+
     const offError = stompClient.onServerError((e) => {
-      if (!cancelled) setProblem(e.message || "Server rejected the GPS update");
+      if (cancelled) return;
+      if (e.code === "INTERNAL_ERROR" || !e.code) {
+        restUntil = Date.now() + REST_FALLBACK_MS;
+        pendingAckSince.current = null;
+        setProblem("The server failed on the live connection (internal error). Using the backup HTTP connection.");
+        if (lastPayload) void sendRest(lastPayload); // no gap in the track
+      } else {
+        setProblem(e.message || "Server rejected the GPS update");
+      }
     });
+
+    const sendRest = async (payload: GpsPayload) => {
+      if (restInFlight.current) return; // never stack requests while offline
+      restInFlight.current = true;
+      try {
+        setLastSentAt(Date.now());
+        setLastTransport("rest");
+        await driverApi.updateLocation(tripId, payload);
+        if (!cancelled) confirm();
+      } catch (error) {
+        if (!cancelled) setProblem(getApiErrorMessage(error, "Could not send location."));
+      } finally {
+        restInFlight.current = false;
+      }
+    };
 
     const send = async (location: Location.LocationObject) => {
       if (cancelled) return;
@@ -180,29 +236,17 @@ export function useDriverLocationBroadcaster({
         return;
       }
 
-      // Preferred path: the shared STOMP socket.
-      if (stompClient.publish(trackingDestinations.driverLocationPush(tripId), payload)) {
+      lastPayload = payload;
+
+      // Preferred path: the shared STOMP socket (unless it recently failed server-side).
+      if (Date.now() >= restUntil && stompClient.publish(trackingDestinations.driverLocationPush(tripId), payload)) {
         setLastSentAt(Date.now());
         setLastTransport("ws");
         pendingAckSince.current ??= Date.now();
         return; // confirmation arrives via onAck
       }
 
-      // Fallback: REST PATCH (same backend validation + broadcast).
-      if (restInFlight.current) return; // never stack requests while offline
-      restInFlight.current = true;
-      try {
-        setLastSentAt(Date.now());
-        setLastTransport("rest");
-        await driverApi.updateLocation(tripId, payload);
-        if (!cancelled) confirm();
-      } catch (error) {
-        if (!cancelled) {
-          setProblem(getApiErrorMessage(error, "Could not send location."));
-        }
-      } finally {
-        restInFlight.current = false;
-      }
+      await sendRest(payload);
     };
 
     const start = async () => {
@@ -225,6 +269,26 @@ export function useDriverLocationBroadcaster({
       watcher = subscription;
       setPhase("sharing");
 
+      // Background sharing: started NOW, while the app is visible (Android 12+
+      // forbids starting a foreground service later from the background).
+      try {
+        if (!(await isBackgroundTrackingSupported())) {
+          if (!cancelled) setBackground("unavailable");
+        } else {
+          const bg = await getBackgroundPermission();
+          if (cancelled) return;
+          setBackgroundPermission(bg);
+          if (bg === "granted") {
+            const started = await startBackgroundSharing(tripId);
+            if (!cancelled) setBackground(started ? "on" : "off"); // never claim "on" unless it really started
+          } else {
+            setBackground("off");
+          }
+        }
+      } catch {
+        if (!cancelled) setBackground("off"); // foreground sharing still works
+      }
+
       keepAlive = setInterval(async () => {
         if (Date.now() - lastFixAt.current < KEEP_ALIVE_MS) return;
         try {
@@ -239,7 +303,13 @@ export function useDriverLocationBroadcaster({
 
       ackWatchdog = setInterval(() => {
         const since = pendingAckSince.current;
-        setUnconfirmed(since !== null && Date.now() - since > ACK_TIMEOUT_MS);
+        const stalled = since !== null && Date.now() - since > ACK_TIMEOUT_MS;
+        setUnconfirmed(stalled && Date.now() >= restUntil);
+        if (stalled && Date.now() >= restUntil) {
+          restUntil = Date.now() + REST_FALLBACK_MS; // socket never confirmed: use HTTP for a while
+          pendingAckSince.current = null;
+          if (lastPayload) void sendRest(lastPayload);
+        }
       }, 3_000);
     };
 
@@ -257,6 +327,8 @@ export function useDriverLocationBroadcaster({
       offAck();
       offError();
       releaseSocket();
+      void stopBackgroundSharing();
+      setBackground("off");
       pendingAckSince.current = null;
     };
   }, [enabled, tripId, permissionTick]);
@@ -273,5 +345,8 @@ export function useDriverLocationBroadcaster({
     unconfirmed,
     problem,
     requestPermission,
+    background,
+    backgroundPermission,
+    requestBackgroundPermission: askBackground,
   };
 }

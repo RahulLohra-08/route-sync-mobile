@@ -1,4 +1,5 @@
 import { router } from "expo-router";
+import { homeRouteFor } from "@/features/auth/role-routing";
 import { useEffect } from "react";
 import { Pressable, StatusBar, StyleSheet, Text, View } from "react-native";
 import Animated, {
@@ -85,20 +86,7 @@ export default function WelcomeScreen() {
     if (!isInitialized) return;
 
     if (isAuthenticated && user) {
-      switch (user.role) {
-        case "PASSENGER":
-          router.replace("/(passenger)/(tabs)");
-          break;
-        case "DRIVER":
-          router.replace("/(driver)/(tabs)");
-          break;
-        case "ADMIN":
-          // Mobile app should normally not handle ADMIN.
-          router.replace("/(passenger)/(tabs)");
-          break;
-        default:
-          break;
-      }
+      router.replace(homeRouteFor(user.role) as never);
     }
   }, [isInitialized, isAuthenticated, user]);
 

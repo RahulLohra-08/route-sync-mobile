@@ -1,73 +1,33 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import type { ComponentProps } from "react";
+import type { ColorValue } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { colors } from "@/theme";
 
-export default function PassengerTabsLayout() {
+type Icon = ComponentProps<typeof Ionicons>["name"];
+const tab = (title: string, icon: Icon, focused: Icon) => ({
+  title,
+  tabBarIcon: ({ color, size, focused: f }: { color: ColorValue; size: number; focused: boolean }) => <Ionicons name={f ? focused : icon} size={size} color={color} />,
+});
+
+/** Driver navigation: Dashboard, Trips, Bus, Profile. The active trip opens as its own full screen. */
+export default function DriverTabsLayout() {
+  const insets = useSafeAreaInsets();
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: "#059669",
+        tabBarActiveTintColor: colors.primary[700],
         tabBarInactiveTintColor: "#94A3B8",
-        tabBarStyle: {
-          height: 64,
-          paddingBottom: 8,
-          paddingTop: 6,
-        },
-        tabBarLabelStyle: {
-          fontSize: 12,
-          fontWeight: "600",
-        },
+        tabBarStyle: { height: 62 + insets.bottom, paddingBottom: 8 + insets.bottom, paddingTop: 6, borderTopColor: colors.border.light },
+        tabBarLabelStyle: { fontSize: 12, fontWeight: "600" },
       }}
     >
-      <Tabs.Screen
-        name="index"
-        options={{
-          title: "Home",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="home-outline" size={size} color={color} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="trip"
-        options={{
-          title: "Trip",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="navigate-outline" size={size} color={color} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="bus"
-        options={{
-          title: "Bus",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="bus-outline" size={size} color={color} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="history"
-        options={{
-          title: "History",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="time-outline" size={size} color={color} />
-          ),
-        }}
-      />
-
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: "Profile",
-          tabBarIcon: ({ color, size }) => (
-            <Ionicons name="person-outline" size={size} color={color} />
-          ),
-        }}
-      />
+      <Tabs.Screen name="index" options={tab("Dashboard", "speedometer-outline", "speedometer")} />
+      <Tabs.Screen name="trips" options={tab("Trips", "calendar-outline", "calendar")} />
+      <Tabs.Screen name="bus" options={tab("Bus", "bus-outline", "bus")} />
+      <Tabs.Screen name="profile" options={tab("Profile", "person-outline", "person")} />
     </Tabs>
   );
 }

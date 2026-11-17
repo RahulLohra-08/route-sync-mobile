@@ -190,7 +190,7 @@ export default function DriverBus() {
               </View>
               <AnimatedButton
                 title={running ? "Continue active trip" : "Open trip"}
-                onPress={() => router.push("/(driver)/(tabs)/trip")}
+                onPress={() => router.push("/(driver)/active-trip")}
               />
             </View>
 

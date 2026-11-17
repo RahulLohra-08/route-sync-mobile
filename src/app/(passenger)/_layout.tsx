@@ -1,9 +1,11 @@
 // src/app/(passenger)/_layout.tsx
 
 import { Stack } from "expo-router";
+import { RoleGate } from "@/components/common/RoleGate";
 
 export default function PassengerLayout() {
   return (
+    <RoleGate group="passenger">
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Screen name="(tabs)" />
 
@@ -28,5 +30,6 @@ export default function PassengerLayout() {
         }}
       />
     </Stack>
+    </RoleGate>
   );
 }

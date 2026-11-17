@@ -1,6 +1,7 @@
 // src/services/api/api-client.ts
 import { ENV } from "@/config/env";
-import { refreshAccessToken } from "@/services/auth/token-refresh";
+import { getJwtExpiryMs, getValidAccessToken, refreshAccessToken } from "@/services/auth/token-refresh";
+import { shouldRefreshAfter } from "@/services/auth/refresh-policy";
 import { getAccessToken } from "@/services/auth/token.service";
 import axios, { isAxiosError, type InternalAxiosRequestConfig } from "axios";
 
@@ -18,7 +19,14 @@ export const apiClient = axios.create({
 });
 
 apiClient.interceptors.request.use(async (config) => {
-  const token = await getAccessToken();
+  let token: string | null;
+  try {
+    // Refreshes first if the access token is about to expire (4 h lifetime), so
+    // normal use never even sees an expired-token rejection.
+    token = isAuthEndpoint(config.url) ? null : await getValidAccessToken();
+  } catch {
+    token = await getAccessToken(); // refresh hit a network error: try the stored token anyway
+  }
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
 });
@@ -27,7 +35,9 @@ type RetryableConfig = InternalAxiosRequestConfig & { _retried?: boolean };
 
 // Auth endpoints return 401 for *wrong credentials/OTP* - that is not an
 // expired session, so never try to refresh for them.
-const isAuthEndpoint = (url?: string) => !!url && url.includes("/api/v1/auth/");
+function isAuthEndpoint(url?: string) {
+  return !!url && url.includes("/api/v1/auth/");
+}
 
 apiClient.interceptors.response.use(
   (response) => response,
@@ -35,10 +45,11 @@ apiClient.interceptors.response.use(
     if (!isAxiosError(error) || !error.config) throw error;
 
     const original = error.config as RetryableConfig;
+    const sentToken = String(original.headers?.Authorization ?? "").replace(/^Bearer\s+/i, "");
     if (
-      error.response?.status === 401 &&
       !original._retried &&
-      !isAuthEndpoint(original.url)
+      !isAuthEndpoint(original.url) &&
+      shouldRefreshAfter(error.response?.status, sentToken ? getJwtExpiryMs(sentToken) : null, Date.now())
     ) {
       original._retried = true;
       // Throws on network failure (request fails normally); returns null when

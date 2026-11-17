@@ -53,10 +53,19 @@ export interface TripTracking {
   reconnect: () => void;
 }
 
+export interface TripTrackingOptions {
+  /** Defaults to the passenger endpoint. Admins pass their own (see admin.logic). */
+  fetchSnapshot?: (tripId: string) => Promise<TripTrackingSnapshot>;
+}
+
 export function useTripTracking(
   tripId: string | null | undefined,
   enabled = true,
+  options?: TripTrackingOptions,
 ): TripTracking {
+  // Ref => the latest fetcher is used without re-running effects (no stale closure).
+  const fetcher = useRef(options?.fetchSnapshot ?? getTrackingSnapshot);
+  fetcher.current = options?.fetchSnapshot ?? getTrackingSnapshot;
   const dispatch = useAppDispatch();
   const active = enabled && !!tripId;
 
@@ -84,7 +93,7 @@ export function useTripTracking(
     if (!tripId) return;
     const myRequest = ++requestId.current;
     try {
-      const data = await getTrackingSnapshot(tripId);
+      const data = await fetcher.current(tripId);
       if (myRequest !== requestId.current) return;
       setSnapshot(data);
       setSnapshotError(null);

@@ -3,6 +3,7 @@ import { clearAuth } from "@/features/auth/auth.slice";
 import { resetTracking } from "@/features/tracking/tracking.slice";
 import { apiClient } from "@/services/api/api-client";
 import { clearTokens, getRefreshToken } from "@/services/auth/token.service";
+import { stopBackgroundSharing } from "@/services/location/background-location";
 import { stompClient } from "@/services/websocket/stomp-client";
 import { store } from "@/store";
 
@@ -15,6 +16,7 @@ export async function logout(): Promise<void> {
 
   // 1. Tear down live connections so no GPS/location data outlives the session.
   stompClient.disconnect();
+  await stopBackgroundSharing().catch(() => undefined);
 
   // 2. Local session state.
   await clearTokens().catch(() => undefined);

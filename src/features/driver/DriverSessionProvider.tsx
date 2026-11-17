@@ -12,7 +12,9 @@ import {
     type DriverLocationSharing,
 } from "@/features/tracking/hooks/useDriverLocationBroadcaster";
 import { parseServerTime } from "@/features/tracking/tracking.logic";
+import { isAxiosError } from "axios";
 import { getApiErrorMessage } from "@/services/api/api-client";
+import { isEndpointMissing } from "./driver.logic";
 import {
     createContext,
     useCallback,
@@ -45,6 +47,12 @@ interface DriverSession {
   startTrip: (tripId: string) => Promise<boolean>;
   completeTrip: (tripId: string) => Promise<boolean>;
   cancelTrip: (tripId: string) => Promise<boolean>;
+  /** Driver reports seats taken. false = failed or unsupported (see occupancySupported / occupancyError). */
+  updateOccupancy: (tripId: string, occupied: number) => Promise<boolean>;
+  occupancyBusy: boolean;
+  /** null = not tried yet, false = this backend has no occupancy endpoint. */
+  occupancySupported: boolean | null;
+  occupancyError: string | null;
 }
 
 const Ctx = createContext<DriverSession | null>(null);
@@ -160,6 +168,37 @@ export function DriverSessionProvider({ children }: { children: ReactNode }) {
     },
     [activeTrip, gps, run],
   );
+  const [occupancyBusy, setOccupancyBusy] = useState(false);
+  const [occupancySupported, setOccupancySupported] = useState<boolean | null>(null);
+  const [occupancyError, setOccupancyError] = useState<string | null>(null);
+  const occupancyRef = useRef(false);
+
+  const updateOccupancy = useCallback(async (tripId: string, occupied: number) => {
+    if (occupancyRef.current || occupancySupported === false) return false; // no duplicate / pointless requests
+    occupancyRef.current = true;
+    setOccupancyBusy(true);
+    setOccupancyError(null);
+    try {
+      const updated = await driverApi.updateOccupancy(tripId, occupied);
+      setTrips((cur) => cur.map((t) => (t.id === updated.id ? updated : t)));
+      setOccupancySupported(true);
+      return true;
+    } catch (e) {
+      const status = isAxiosError(e) ? e.response?.status : undefined;
+      const message = isAxiosError(e) ? (e.response?.data as { message?: string } | undefined)?.message : undefined;
+      if (isEndpointMissing(status, message)) {
+        setOccupancySupported(false);
+        setOccupancyError("This server doesn't support occupancy updates yet. Apply the backend patch (docs/MISSING_ENDPOINTS.md).");
+      } else {
+        setOccupancyError(getApiErrorMessage(e, "Could not update occupancy."));
+      }
+      return false;
+    } finally {
+      occupancyRef.current = false;
+      setOccupancyBusy(false);
+    }
+  }, [occupancySupported]);
+
   const completeTrip = useCallback(
     (id: string) => run(id, "complete", () => driverApi.completeTrip(id)),
     [run],
@@ -182,6 +221,7 @@ export function DriverSessionProvider({ children }: { children: ReactNode }) {
     busy,
     gps,
     refresh: () => load("refresh"),
+    updateOccupancy, occupancyBusy, occupancySupported, occupancyError,
     startTrip,
     completeTrip,
     cancelTrip,

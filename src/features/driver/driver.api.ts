@@ -51,4 +51,15 @@ export const driverApi = {
         request
       )
     ).data,
+  /**
+   * PROPOSED endpoint - not in the original backend; provided by backend-fix/ (see
+   * docs/MISSING_ENDPOINTS.md). The UI checks for "endpoint missing" and says so.
+   */
+  updateOccupancy: async (tripId: string, currentOccupancy: number) =>
+    (
+      await apiClient.patch<DriverTripResponse>(
+        `/api/v1/driver/trips/${tripId}/occupancy`,
+        { currentOccupancy }
+      )
+    ).data,
 };
